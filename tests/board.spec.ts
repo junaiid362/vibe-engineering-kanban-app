@@ -71,11 +71,16 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Product launch', exact: true })).toBeVisible();
 });
 
-test('redirects unauthenticated visitors to login', async ({ browser }) => {
+test('redirects unauthenticated visitors to login and opens forgot password', async ({ browser }) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();
   await page.goto('/');
   await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Reset password/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send reset link', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
   await context.close();
 });

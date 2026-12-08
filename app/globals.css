@@ -106,6 +106,10 @@ button { border: 0; }
 .auth-tab-active { background: var(--surface) !important; color: var(--purple-text) !important; box-shadow: var(--card-shadow); }
 .auth-form { padding: 0; }
 .auth-submit { width: 100%; margin-top: 4px; }
+.field-link { padding: 0; background: transparent; color: var(--purple-text); font-size: 13px; font-weight: 550; }
+.field-link:hover { text-decoration: underline; }
+.auth-back { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 14px; padding: 8px; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 550; }
+.auth-back:hover { color: var(--text); background: var(--input); }
 .auth-message { margin: 0 0 16px; padding: 10px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; }
 .auth-error { background: #cf4d6e14; color: #cf4d6e; border: 1px solid #cf4d6e33; }
 .auth-notice { background: #169e9814; color: var(--teal); border: 1px solid #169e9833; }
