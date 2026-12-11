@@ -15,12 +15,12 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const { data } = await supabase.auth.getClaims();
+  const { data: { user } } = await supabase.auth.getUser();
   const path = request.nextUrl.pathname;
   const onLogin = path === "/login";
   const isPublicAuth = onLogin || path === "/auth/callback";
-  if (!data?.claims && !isPublicAuth) return NextResponse.redirect(new URL("/login", request.url));
-  if (data?.claims && onLogin) return NextResponse.redirect(new URL("/", request.url));
+  if (!user && !isPublicAuth) return NextResponse.redirect(new URL("/login", request.url));
+  if (user && onLogin) return NextResponse.redirect(new URL("/", request.url));
   return response;
 }
 

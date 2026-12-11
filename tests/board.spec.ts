@@ -5,6 +5,18 @@ const column = (page: Page, id: string) => page.getByTestId(`column-${id}`);
 const cardsIn = (page: Page, id: string) => column(page, id).getByTestId('task-card');
 const taskWith = (page: Page, title: string) => allCards(page).filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
+const pageErrors = new WeakMap<Page, string[]>();
+
+function trackPageErrors(page: Page): string[] {
+  const errors: string[] = [];
+  pageErrors.set(page, errors);
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(`console.error: ${message.text()}`);
+  });
+  return errors;
+}
+
 async function fillTask(page: Page, title: string, details = 'Coordinate the final handoff.') {
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: 'Task title', exact: true }).fill(title);
@@ -47,19 +59,22 @@ async function dragTo(page: Page, card: Locator, destination: Locator, cancel = 
 
 async function touchDragTo(page: Page, card: Locator, destination: Locator) {
   const title = (await card.getByRole('heading', { level: 3 }).innerText()).trim();
-  const source = await card.getByRole('button', { name: `Move ${title}`, exact: true }).boundingBox();
+  const handle = card.getByRole('button', { name: `Move ${title}`, exact: true });
+  await handle.scrollIntoViewIfNeeded();
+  const source = await handle.boundingBox();
   const target = await destination.boundingBox();
   if (!source || !target) throw new Error('Touch drag requires visible board geometry');
   const x = source.x + source.width / 2;
   const y = source.y + source.height / 2;
   const endX = Math.max(25, Math.min(target.x + target.width / 2, page.viewportSize()!.width - 25));
+  const endY = Math.max(target.y + 80, Math.min(y, target.y + target.height - 40));
   const session = await page.context().newCDPSession(page);
   await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
   await page.waitForTimeout(300);
   for (let step = 1; step <= 18; step++) {
     await session.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ x: x + (endX - x) * step / 18, y }],
+      touchPoints: [{ x: x + (endX - x) * step / 18, y: y + (endY - y) * step / 18 }],
     });
   }
   await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
@@ -67,21 +82,98 @@ async function touchDragTo(page: Page, card: Locator, destination: Locator) {
 }
 
 test.beforeEach(async ({ page }) => {
+  trackPageErrors(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Product launch', exact: true })).toBeVisible();
 });
 
-test('redirects unauthenticated visitors to login and opens forgot password', async ({ browser }) => {
+test.afterEach(async ({ page }) => {
+  expect(pageErrors.get(page) ?? []).toEqual([]);
+});
+
+test('redirects unauthenticated visitors, renders login cleanly, and handles auth UI flows', async ({ browser }) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();
+  const errors = trackPageErrors(page);
+
   await page.goto('/');
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
+
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  const formPadding = await page.locator('.auth-form').evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { left: style.paddingLeft, right: style.paddingRight };
+  });
+  expect(formPadding).toEqual({ left: '0px', right: '0px' });
+
+  await page.getByRole('button', { name: 'Switch to dark mode', exact: true }).click();
+  await expect(page.locator('.auth-shell')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('.auth-shell')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('button', { name: 'Switch to light mode', exact: true }).click();
+  await expect(page.locator('.auth-shell')).toHaveAttribute('data-theme', 'light');
+
+  const createTab = page.getByRole('tab', { name: 'Create account', exact: true });
+  await createTab.click();
+  await expect(createTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('textbox', { name: 'Full name', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create account', exact: true })).toBeVisible();
+
+  await page.getByRole('tab', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Reset password/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send reset link', exact: true })).toBeVisible();
+  await page.route('**/auth/v1/recover*', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill('teammate@example.com');
+  await page.getByRole('button', { name: 'Send reset link', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('password reset link has been sent');
+  await page.unroute('**/auth/v1/recover*');
   await page.getByRole('button', { name: 'Back to sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Welcome back/ })).toBeVisible();
+
+  await page.goto('/login?error=auth_callback');
+  await expect(page.locator('.auth-error')).toContainText('Authentication link is invalid or expired');
+  expect(errors).toEqual([]);
+
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill('invalid.user@example.com');
+  await page.getByRole('textbox', { name: 'Password', exact: true }).fill('WrongPassword123!');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.auth-error')).toBeVisible();
+  expect(errors.filter((entry) => !entry.startsWith('pageerror:') && !entry.includes('status of 400'))).toEqual([]);
+  expect(errors.filter((entry) => entry.startsWith('pageerror:'))).toEqual([]);
+
+  await context.close();
+});
+
+test('persists theme across reloads and signs out cleanly in an isolated session', async ({ browser }) => {
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await context.newPage();
+  const errors = trackPageErrors(page);
+  const email = process.env.E2E_EMAIL ?? 'meridian.e2e.runner@example.com';
+  const password = process.env.E2E_PASSWORD ?? 'MeridianTest123!';
+
+  await page.goto('/login');
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(email);
+  await page.getByRole('textbox', { name: 'Password', exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: 'Product launch', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Switch to dark mode', exact: true }).click();
+  await expect(page.locator('.workspace')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('.workspace')).toHaveAttribute('data-theme', 'dark');
+
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.locator('.auth-shell')).toHaveAttribute('data-theme', 'dark');
+
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/login$/);
+  expect(errors).toEqual([]);
   await context.close();
 });
 
@@ -304,7 +396,7 @@ test('moves a task with the keyboard', async ({ page }, testInfo) => {
   await expect(column(page, 'backlog').getByRole('heading', { name: title, exact: true })).toBeVisible();
 });
 
-test('moves a task by touch on a horizontally scrolled mobile board', async ({ page }, testInfo) => {
+test('moves a task by touch on a horizontally scrolled mobile board and persists', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'Touch gesture is exercised on the mobile project.');
   const board = page.locator('.board-area');
   await board.evaluate((element) => { element.scrollLeft = 120; });
@@ -312,6 +404,15 @@ test('moves a task by touch on a horizontally scrolled mobile board', async ({ p
   const title = (await card.getByRole('heading', { level: 3 }).innerText()).trim();
   await touchDragTo(page, card, column(page, 'planned'));
   await expect(column(page, 'planned').getByRole('heading', { name: title, exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(column(page, 'planned').getByRole('heading', { name: title, exact: true })).toBeVisible();
+
+  const movedCard = cardsIn(page, 'planned').filter({ has: page.getByRole('heading', { name: title, exact: true }) }).first();
+  await movedCard.scrollIntoViewIfNeeded();
+  await board.evaluate((element) => { element.scrollLeft = 200; });
+  await touchDragTo(page, movedCard, column(page, 'backlog'));
+  await expect(column(page, 'backlog').getByRole('heading', { name: title, exact: true })).toBeVisible();
 });
 
 test('keeps page content within the viewport and scrolls the board', async ({ page }, testInfo) => {
@@ -331,16 +432,4 @@ test('keeps page content within the viewport and scrolls the board', async ({ pa
     await board.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
     await expect(column(page, 'done').locator('.column-title-button')).toBeInViewport();
   }
-});
-
-test('loads without application errors', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.reload();
-  await expect(page.getByRole('region', { name: / column$/ })).toHaveCount(5);
-  await page.getByRole('button', { name: 'Switch to dark mode', exact: true }).click();
-  await page.getByRole('button', { name: 'Add task', exact: true }).click();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  expect(errors).toEqual([]);
 });

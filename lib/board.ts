@@ -25,8 +25,13 @@ export type BoardAction =
   | { type: "rename-column"; columnId: string; title: string };
 
 export function initials(name: string): string {
-  const words = name.trim().split(/\s+/);
-  return (words.length > 1 ? words[0][0] + words.at(-1)![0] : words[0].slice(0, 2)).toUpperCase();
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  const words = trimmed.split(/\s+/);
+  const first = Array.from(words[0]);
+  const last = Array.from(words.at(-1)!);
+  const letters = words.length > 1 ? first[0] + last[0] : first.slice(0, 2).join("");
+  return letters.toUpperCase();
 }
 
 export function boardReducer(state: Board, action: BoardAction): Board {

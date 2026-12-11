@@ -62,6 +62,26 @@ describe("initials", () => {
     expect(initials("  Sarah   Jane   Chen ")).toBe("SC");
     expect(initials("maya")).toBe("MA");
   });
+
+  it("handles empty, whitespace, and single-character names", () => {
+    expect(initials("")).toBe("");
+    expect(initials("   \t ")).toBe("");
+    expect(initials("x")).toBe("X");
+  });
+
+  it("preserves astral Unicode code points without unpaired surrogates", () => {
+    const multiWord = initials("𠮷野 家");
+    expect(multiWord).toBe("𠮷家");
+    expect(multiWord.isWellFormed()).toBe(true);
+
+    const singleWord = initials("𐍈𐍉");
+    expect(singleWord).toBe("𐍈𐍉");
+    expect(singleWord.isWellFormed()).toBe(true);
+
+    const singleChar = initials("𐍈");
+    expect(singleChar).toBe("𐍈");
+    expect(singleChar.isWellFormed()).toBe(true);
+  });
 });
 
 describe("loading board", () => {

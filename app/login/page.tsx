@@ -1,17 +1,25 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Moon, Sun } from "lucide-react";
+import { useTheme } from "@/components/use-theme";
 import { createClient } from "@/lib/supabase/client";
 
 export default function LoginPage() {
   const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, toggleTheme] = useTheme();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const router = useRouter();
+
+  useEffect(() => {
+    const errorCode = new URLSearchParams(window.location.search).get("error");
+    if (errorCode === "auth_callback") {
+      setError("Authentication link is invalid or expired. Please try again.");
+    }
+  }, []);
 
   function switchMode(next: "signin" | "signup" | "forgot") {
     setMode(next);
@@ -24,7 +32,7 @@ export default function LoginPage() {
     setError("");
     setNotice("");
     const data = new FormData(event.currentTarget);
-    const email = String(data.get("email")).trim();
+    const email = String(data.get("email") ?? "").trim();
     const password = String(data.get("password") ?? "");
     const fullName = String(data.get("fullName") ?? "").trim();
 
@@ -51,7 +59,14 @@ export default function LoginPage() {
 
     const result = mode === "signin"
       ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
+      : await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: { full_name: fullName },
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+        },
+      });
     setPending(false);
 
     if (result.error) {
@@ -82,7 +97,7 @@ export default function LoginPage() {
           <span className="brand-divider" />
           <span className="workspace-name">Team workspace</span>
         </div>
-        <button className="theme-toggle" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>
+        <button type="button" className="theme-toggle" onClick={toggleTheme} aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}>
           {theme === "light" ? <Moon size={18} aria-hidden="true" /> : <Sun size={18} aria-hidden="true" />}
           <span className="theme-label">{theme === "light" ? "Dark" : "Light"}</span>
         </button>
